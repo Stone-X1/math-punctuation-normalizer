@@ -2,11 +2,21 @@
 
 All notable changes to Math Punctuation Normalizer are documented here.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-03
 
-### Planned
-- Prepare the first public release.
-- Improve documentation and automated testing.
+### Added
+- Add `--profile zh-math` for conservatively normalizing Chinese mathematical prose punctuation, including the fullwidth full stop (U+FF0E).
+- Report uncertain punctuation by source file, line and column, and protect Setext headings in the new profile.
+- Add `--version` and regression tests for both profiles and the preview, apply, backup and restore workflow.
+
+### Compatibility
+- Keep the historical B+ conversion as the default and expose it as `--profile bplus`.
+- Preserve existing LaTeX content, CLI flags and the backup manifest format. Existing ZIP archives remain compatible with the restore tool.
+
+## [1.2] - 2026-11-24
+
+### Changed
+- Prepare the public release and document usage and limitations.
 
 ## [1.1] - 2026-11-22
 

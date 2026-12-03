@@ -10,7 +10,7 @@
 
 ### 简介
 
-Math Punctuation Normalizer 是一个基于 Python 标准库的命令行工具，用于规范化中文数学 Markdown 笔记中的标点与间距。它将普通正文中的部分中文标点转换为对应的西文半角标点，并根据上下文调整标点后的空格，同时尽量保留已识别的 LaTeX 公式和 Markdown 结构。程序默认只生成预览报告，不直接修改笔记。
+Math Punctuation Normalizer 是一个基于 Python 标准库的命令行工具，用于规范化中文数学 Markdown 笔记中的标点与间距。程序默认只生成预览报告，不直接修改笔记。
 
 它可以处理 Obsidian 知识库中的 Markdown 文件，但**不是 Obsidian 插件**，不需要安装 Obsidian 或连接云端服务。
 
@@ -28,7 +28,7 @@ $$
 因此，结论成立。
 ```
 
-**输出：**
+**默认输出（`--profile bplus`）：**
 
 ```markdown
 设函数 $f(x,y)=x^2+y^2$, 则有:
@@ -41,6 +41,22 @@ $$
 ```
 
 常规映射：`， → ,`、`。/． → .`、`； → ;`、`： → :`、`？ → ?`、`！ → !`。在可判定的中文正文场景下，也会为已有半角标点补足空格。保留 `、`、中文括号、引号、书名号等字符；并非全面 ASCII 化。
+
+**使用 `--profile zh-math` 的输出：**
+
+```markdown
+设函数 $f(x,y)=x^2+y^2$，则有：
+
+$$
+f(1,2)=5.
+$$
+
+因此，结论成立．
+```
+
+`zh-math` 对有明确中文语境的正文适用。句末 `.` 和 `。` 转为全角实心句号 `．`（U+FF0E），中文语义的半角逗号、冒号、分号、问号和感叹号转为 `，：；？！`。清理这些标点附近的水平空白，保留其他中文、英文、数字和行内公式之间的间距，以及 Markdown 硬换行和裸网址所需的分隔。
+
+这只是中文数学排版规范的一部分。工具保留已识别的公式及公式内标点，`zh-math` 还保留 Setext 标题。完整英文段落、可识别的技术记号、文件名、小数、版本号和网址不参与正文转换。混排中语境不足的半角标点和可能属于裸网址的末尾标点保留，报告按输入文件、行、列列出。复杂裸表达式、插件语法和逐字引文建议用代码或下文的保护标记明确界定。`zh-math` 不能无损反推 B+ 转换前的标点，也不修复历史公式里的标点。
 
 ### 功能与保护范围
 
@@ -62,14 +78,14 @@ $$
 
 ### 安装
 
-克隆仓库（公开后替换为真实地址）：
+克隆公开仓库：
 
 ```bash
-# git clone https://github.com/Stone-X1/math-punctuation-normalizer.git
-# cd math-punctuation-normalizer
+git clone https://github.com/Stone-X1/math-punctuation-normalizer.git
+cd math-punctuation-normalizer
 ```
 
-在发布前，你也可以直接使用本地项目目录中的 Python 文件。仓库不需要 `pip install`。
+可以直接使用本地项目目录中的 Python 文件。仓库不需要 `pip install`。
 
 ### 使用：预览 → 审查 → 应用
 
@@ -82,9 +98,12 @@ python3 normalize_math_vault.py "/path/to/your/markdown-vault" --dry-run
 # 2. 详细显示更多文件的 diff
 python3 normalize_math_vault.py "/path/to/your/markdown-vault" --max-diffs 30
 
-# 3. 完整备份知识库到其他位置；确认预览报告后再执行写入
+# 3. 预览中文数学排版
+python3 normalize_math_vault.py "/path/to/your/markdown-vault" --profile zh-math
+
+# 4. 确认预览报告后，用同一策略写入
 python3 normalize_math_vault.py "/path/to/your/markdown-vault" \
-  --apply --backup-dir "/path/outside/the/vault/backups"
+  --profile zh-math --apply --backup-dir "/path/outside/the/vault/backups"
 ```
 
 脚本默认在目标文件或文件夹的**同级目录**生成 `-punctuation-preview.md` 或 `-punctuation-applied.md` 报告；如需自定义位置可使用 `--report`。报告中详细 diff 默认只展示前 15 个待修改文件，数量可通过 `--max-diffs` 修改。报告仅显示部分内容，不能代替抽查完整文件。
@@ -132,20 +151,22 @@ MIT License。见 [`LICENSE`](LICENSE)。
 
 ### Overview
 
-Math Punctuation Normalizer is a lightweight Python command-line utility for normalizing punctuation and spacing in Chinese mathematical Markdown notes. It converts selected Chinese punctuation marks to their ASCII equivalents, adjusts spacing where appropriate, and conservatively preserves recognized LaTeX expressions and Markdown structures.
+Math Punctuation Normalizer is a lightweight Python command-line utility for normalizing punctuation and spacing in Chinese mathematical Markdown notes. The default `bplus` profile preserves the historical ASCII conversion and spacing behavior. Select `--profile zh-math` to use fullwidth Chinese prose punctuation, including the fullwidth full stop `．` (U+FF0E).
 
 It operates on local `.md` files and folders. **It is not an Obsidian plugin**, does not require an Obsidian installation, and uses only Python's standard library.
 
 ### What it does
 
 - **Preview by default:** no note is rewritten unless `--apply` is passed.
-- Convert common Chinese commas, periods, colons, semicolons, question marks and exclamation marks in eligible prose.
+- Normalize commas, sentence stops, colons, semicolons, question marks and exclamation marks in eligible prose according to the selected profile.
 - Preserve recognized math delimiters, code, frontmatter, links, URLs and wiki links.
-- Keep existing ATX headings unchanged to reduce broken heading anchors.
+- Keep existing ATX headings unchanged to protect heading anchors. `zh-math` also preserves Setext headings.
 - Conservatively skip tables, blockquotes, selected exercise-source sections, and ambiguous documents.
 - Write Markdown change reports, create ZIP backups before changes, and provide checksum-aware restoration.
 
 It deliberately keeps ideographic commas (`、`), Chinese quotation marks, brackets and book-title marks. This tool is **not** a general-purpose Chinese-to-ASCII punctuation converter.
+
+`zh-math` is a prose punctuation pass. It preserves recognized math, including existing punctuation inside formulas. It preserves English paragraphs and recognized technical tokens, and reports ambiguous punctuation in mixed prose by filename, line and column. The profile covers a subset of Chinese mathematical typography. It cannot reconstruct punctuation lost in earlier B+ conversions.
 
 ### Requirements
 
@@ -162,12 +183,15 @@ python3 normalize_math_vault.py "/path/to/markdown-folder" --dry-run
 # Preview more per-file diffs
 python3 normalize_math_vault.py "/path/to/markdown-folder" --max-diffs 30
 
-# Apply after reviewing the report and taking an independent backup
+# Preview Chinese mathematical punctuation
+python3 normalize_math_vault.py "/path/to/markdown-folder" --profile zh-math
+
+# Apply the same profile after reviewing the report
 python3 normalize_math_vault.py "/path/to/markdown-folder" \
-  --apply --backup-dir "/path/outside/the/folder/backups"
+  --profile zh-math --apply --backup-dir "/path/outside/the/folder/backups"
 ```
 
-Use `--report /path/to/report.md` to choose a report destination outside the target folder. You may also pass a single `.md` file to the normalizer.
+Use `--report /path/to/report.md` to choose a report destination outside the target folder. You may also pass a single `.md` file to the normalizer. Run `--help` for the full interface or `--version` to check the installed version.
 
 ### Restore
 

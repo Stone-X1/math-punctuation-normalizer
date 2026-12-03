@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Safe-ish, conservative B+ punctuation normalization for Obsidian Markdown.
+"""Conservative punctuation normalization for Obsidian Markdown.
 
 Requires Python >= 3.9; standard library only. Preview-only by default.
 This program intentionally skips ambiguous structures rather than guessing.
@@ -23,6 +23,10 @@ import tempfile
 import zipfile
 
 MAPPING = {"，": ",", "。": ".", "．": ".", "；": ";", "：": ":", "？": "?", "！": "!"}
+VERSION = "1.3.0"
+DEFAULT_PROFILE = "bplus"
+PROFILES = (DEFAULT_PROFILE, "zh-math")
+ZH_PUNCT = dict(zip(".。．,，:：;；?？!！", "．．．，，：：；；？？！！"))
 ASCII_PUNCT = ",.;:?!"
 CLOSING = set(")]}>】）》」』”’\"'」』、，。；：？！,.;:?!*_~")
 SKIP_DIRECTORIES = {".obsidian", ".git", ".trash", ".venv", "venv", "node_modules", "__pycache__"}
@@ -30,6 +34,13 @@ SKIP_SECTION_TITLES = {"原题", "题目", "题干", "试题原文", "原文", "
 HEADING_RE = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(.+?)\s*$")
 FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>，。；：？！]+", re.I)
+ZH_URL_RE = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>，。．；：？！]+", re.I)
+SETEXT_RE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*[\r\n]*$")
+TECHNICAL_RE = re.compile(r"[A-Za-z0-9_]+(?:[.,:;/!?=@\\+\-]+[A-Za-z0-9_]+)+")
+ABBREVIATION_RE = re.compile(r"\b(?:[A-Za-z]\.){2,}|\b(?:Mr|Mrs|Ms|Dr|Prof|vs|etc)\.")
+CALL_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\([^()\r\n]*\)")
+LIST_LABEL_RE = re.compile(r"^[ \t]{0,3}(?:[-+*][ \t]+)?(?:\d+|[A-D])\.$")
+ENGLISH_TAIL_RE = re.compile(r"(?<![A-Za-z])[A-Za-z]+(?:[ \t]+[A-Za-z]+)+$")
 HTML_RAW_RE = re.compile(r"<\s*/?\s*(?:script|style|pre|textarea)\b", re.I)
 HTML_RAW_START_RE = re.compile(r"<\s*(script|style|pre|textarea)\b", re.I)
 LATEX_ENV_START = re.compile(r"(?<!\\)\\begin\{([A-Za-z*]+)\}")
@@ -46,6 +57,7 @@ class Converted:
     math_tokens: list[str] = field(default_factory=list)
     protected_lines: int = 0
     changed_lines: int = 0
+    review: list[tuple[int, int, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -128,7 +140,8 @@ def match_brackets(line: str, start: int, left: str, right: str) -> int:
     raise UnsafeMarkdown("未闭合的 Markdown 链接结构")
 
 
-def inline_mask(line: str, codes: list[bool]) -> tuple[list[bool], list[str]]:
+def inline_mask(line: str, codes: list[bool], *, url_re=URL_RE,
+                url_ends: list[int] | None = None) -> tuple[list[bool], list[str]]:
     """Conservatively protect math, code, URLs, links, tags and wiki links."""
     mask = codes[:]
     math_tokens: list[str] = []
@@ -173,9 +186,11 @@ def inline_mask(line: str, codes: list[bool]) -> tuple[list[bool], list[str]]:
             i = end + 1
             continue
 
-        url = URL_RE.match(line, i)
+        url = url_re.match(line, i)
         if url:
             mark(mask, i, url.end())
+            if url_ends is not None:
+                url_ends.append(url.end())
             i = url.end()
             continue
 
@@ -271,6 +286,92 @@ def convert_line(line: str, mask: list[bool]) -> str:
     return "".join(out)
 
 
+def chinese_mark_context(line: str, mask: list[bool], left: int, end: int, right: int,
+                         punctuation: str) -> bool:
+    """Find Chinese text locally on the left, through at most one bare token."""
+    j = left - 1
+    while j >= 0 and (mask[j] or line[j] in " \t（）()]}”’」』》\"'*_~"):
+        j -= 1
+    next_char = line[right:right + 1]
+    follows_protected = left > 0 and mask[left - 1]
+    if follows_protected and is_han(next_char):
+        return True
+    if follows_protected and j >= 0 and line[j] in "，：；,:;":
+        j -= 1
+        while j >= 0 and line[j] in " \t":
+            j -= 1
+    glued_suffix = right == end and next_char.isascii() and next_char.isalnum()
+    if j >= 0 and is_han(line[j]):
+        return punctuation != "." or not glued_suffix
+
+    # A numeric value may end a Chinese clause. A bare Latin word could
+    # be an English sentence or abbreviation, so require clearer evidence.
+    token_end = j + 1
+    if j >= 0 and line[j] in "ABCD":
+        j -= 1
+    while j >= 0 and line[j].isascii() and line[j].isdigit():
+        j -= 1
+    if j == token_end - 1:
+        return False
+    while j >= 0 and line[j] in " \t":
+        j -= 1
+    return j >= 0 and is_han(line[j]) and not glued_suffix
+
+
+def convert_zh_line(line: str, mask: list[bool], url_ends: list[int]
+                    ) -> tuple[str, list[tuple[int, str]]]:
+    """Normalize eligible prose marks; report ambiguous marks by column."""
+    mask = mask[:]
+    # Protect decimal/filename/version/identifier punctuation and compact
+    # expressions such as a,b, x:=y and namespace::value.
+    for pattern in (CALL_RE, ABBREVIATION_RE, TECHNICAL_RE):
+        for token in pattern.finditer(line):
+            if not any(mask[token.start():token.end()]):
+                mark(mask, token.start(), token.end())
+    if not any(is_han(char) and not mask[i] for i, char in enumerate(line)):
+        return line, []
+
+    review = [(end, line[end - 1]) for end in url_ends if line[end - 1] in ASCII_PUNCT]
+    parts: list[str] = []
+    cursor = 0
+    i = 0
+    while i < len(line):
+        if mask[i] or line[i] not in ZH_PUNCT:
+            i += 1
+            continue
+        start = i
+        while i < len(line) and not mask[i] and line[i] in ZH_PUNCT:
+            i += 1
+        punctuation = line[start:i]
+        left, right = start, i
+        while left > cursor and not mask[left - 1] and line[left - 1] in " \t":
+            left -= 1
+        while right < len(line) and not mask[right] and line[right] in " \t":
+            right += 1
+        if left == 0 or (punctuation == "." and LIST_LABEL_RE.fullmatch(line[:i])):
+            continue  # Preserve indentation and Markdown ordered-list markers.
+        explicit = all(char not in ASCII_PUNCT for char in punctuation)
+        valid_run = len(punctuation) == 1 or all(char in "?!？！" for char in punctuation)
+        separated_run = ((left < start and line[left - 1] in ZH_PUNCT and not mask[left - 1])
+                         or (i < right < len(line) and line[right] in ZH_PUNCT and not mask[right]))
+        english_tail = not mask[left - 1] and ENGLISH_TAIL_RE.search(line[:left])
+        if separated_run or english_tail or not (valid_run and (
+                explicit or chinese_mark_context(line, mask, left, i, right, punctuation))):
+            if not explicit:
+                review.append((start + 1, punctuation))
+            continue
+        # Preserve Markdown hard breaks and spacing before bare URLs so
+        # they remain recognizable as links. Math needs no such separator.
+        if not line[right:right + 1].strip():
+            right = i
+        if right > i and ZH_URL_RE.match(line, right):
+            right = i
+        parts.extend((line[cursor:left], "".join(ZH_PUNCT[char] for char in punctuation)))
+        cursor = right
+    parts.append(line[cursor:])
+    return "".join(parts), sorted(review)
+
+
 def math_markers(line: str, code_positions: list[bool]) -> tuple[list[int], list[tuple[int, str]]]:
     dollar_positions: list[int] = []
     slash_markers: list[tuple[int, str]] = []
@@ -291,7 +392,9 @@ def math_markers(line: str, code_positions: list[bool]) -> tuple[list[int], list
     return dollar_positions, slash_markers
 
 
-def transform(text: str) -> Converted:
+def transform(text: str, profile: str = DEFAULT_PROFILE) -> Converted:
+    if profile not in PROFILES:
+        raise ValueError(f"未知标点策略：{profile}")
     lines = text.splitlines(keepends=True)
     if not lines:
         return Converted(text)
@@ -299,6 +402,7 @@ def transform(text: str) -> Converted:
     math_tokens: list[str] = []
     protected_lines = 0
     changed_lines = 0
+    review: list[tuple[int, int, str]] = []
     yaml = lines[0].lstrip("\ufeff").strip("\r\n") == "---"
     yaml_finished = not yaml
     fence: tuple[str, int] | None = None
@@ -449,7 +553,8 @@ def transform(text: str) -> Converted:
         # punctuation in headings without rewriting inbound links from every
         # vault would risk breaking #heading targets. Keep all ATX headings
         # byte-identical; normal prose elsewhere can still be normalized.
-        if heading:
+        if heading or (profile == "zh-math" and line_number < len(lines)
+                       and SETEXT_RE.match(lines[line_number])):
             protect()
             continue
 
@@ -463,14 +568,22 @@ def transform(text: str) -> Converted:
             protect()
             continue
 
-        mask, inline_math = inline_mask(line, codes)
+        url_ends: list[int] = []
+        if profile == "zh-math":
+            mask, inline_math = inline_mask(line, codes, url_re=ZH_URL_RE, url_ends=url_ends)
+        else:
+            mask, inline_math = inline_mask(line, codes)
         # A pipe outside a protected span may denote a Markdown table or
         # an unmarked math expression; do not guess.
         if any(c == "|" and not mask[i] for i, c in enumerate(line)):
             protect()
             continue
         math_tokens.extend(inline_math)
-        changed = convert_line(line, mask)
+        if profile == "zh-math":
+            changed, uncertain = convert_zh_line(line, mask, url_ends)
+            review.extend((line_number, column, mark) for column, mark in uncertain)
+        else:
+            changed = convert_line(line, mask)
         if changed != line:
             changed_lines += 1
         result.append(changed)
@@ -491,7 +604,7 @@ def transform(text: str) -> Converted:
         raise UnsafeMarkdown("HTML 原始文本块没有闭合")
     if manual_off:
         raise UnsafeMarkdown("punctuation: off 保护区域没有关闭")
-    return Converted("".join(result), math_tokens, protected_lines, changed_lines)
+    return Converted("".join(result), math_tokens, protected_lines, changed_lines, review)
 
 
 def files_in(root: Path):
@@ -512,7 +625,8 @@ def compare_math(before: Converted, after: Converted) -> bool:
     return before.math_tokens == after.math_tokens
 
 
-def analyze(root: Path):
+def analyze(root: Path, profile: str = DEFAULT_PROFILE, *,
+            review: list[tuple[str, int, int, str]] | None = None):
     changes: list[Change] = []
     skipped: list[tuple[str, str]] = []
     scanned = 0
@@ -523,15 +637,17 @@ def analyze(root: Path):
         try:
             old = path.read_bytes()
             text = old.decode("utf-8")  # Keep UTF-8 BOM and original CRLF characters intact.
-            before = transform(text)
+            before = transform(text, profile)
             # An independent second parse validates balanced markup/math and
             # identical extracted math tokens in the prospective output.
-            after = transform(before.text)
+            after = transform(before.text, profile)
             if not compare_math(before, after):
                 raise UnsafeMarkdown("数学内容在转换后发生变化")
             if after.text != before.text:
                 raise UnsafeMarkdown("重复运行转换器结果不同（不满足幂等性）")
             protected += before.protected_lines
+            if review is not None:
+                review.extend((relative, *item) for item in before.review)
             new = before.text.encode("utf-8")
             if new != old:
                 changes.append(Change(path, relative, old, new, before.changed_lines, before.protected_lines))
@@ -542,7 +658,9 @@ def analyze(root: Path):
 
 def generate_report(root: Path, scanned: int, protected: int,
                     changes: list[Change], skipped: list[tuple[str, str]],
-                    *, max_diffs: int = 15, max_diff_lines: int = 120, backup: str | None = None) -> str:
+                    *, max_diffs: int = 15, max_diff_lines: int = 120, backup: str | None = None,
+                    profile: str = DEFAULT_PROFILE,
+                    review: list[tuple[str, int, int, str]] | None = None) -> str:
     lines = ["# Obsidian 数学库标点规范化报告", "",
              f"- 扫描目标：`{root}`",
              f"- 扫描 Markdown 文件：**{scanned}**",
@@ -565,6 +683,15 @@ def generate_report(root: Path, scanned: int, protected: int,
             lines.append(f"- `{name}`：{why}")
     else:
         lines.append("（无）")
+    if profile == "zh-math":
+        lines[2:2] = ["- 标点策略：zh-math"]
+        lines += ["", "## 保留的疑义标点", "",
+                  "以下位置按输入文件的行号、列号记录。局部语境不足或可能属于网址等原有内容。",
+                  ""]
+        lines.extend(f"- {name}，第 {row} 行第 {column} 列：{mark!r}"
+                     for name, row, column, mark in review or ())
+        if not review:
+            lines.append("（无）")
     lines += ["", "## 前后对照（仅展示部分文件）", ""]
     for c in changes[:max_diffs]:
         old_text = c.old.decode("utf-8").splitlines(keepends=True)
@@ -629,7 +756,10 @@ def create_backup(root: Path, changes: list[Change], backup_dir: Path | None = N
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="安全预览/转换 Obsidian 数学库的 B+ 英文标点（默认不修改文件）。")
+        description="预览或转换数学 Markdown 标点（默认使用 B+，不修改文件）。")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+    parser.add_argument("--profile", choices=PROFILES, default=DEFAULT_PROFILE,
+                        help="bplus：沿用历史 B+；zh-math：中文数学标点（默认 bplus）")
     parser.add_argument("target", type=Path, help="Obsidian 库的文件夹路径（也可指定单个 .md 文件）")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--dry-run", action="store_true", help="只预览，不修改文件（默认）")
@@ -656,7 +786,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("备份目录必须位于目标知识库之外")
 
     print(f"扫描：{root}")
-    scanned, protected, changes, skipped = analyze(root)
+    review: list[tuple[str, int, int, str]] = []
+    scanned, protected, changes, skipped = analyze(root, args.profile, review=review)
     print(f"共 {scanned} 篇 Markdown；拟修改 {len(changes)} 篇；跳过 {len(skipped)} 篇。")
     backup_str = None
     if args.apply and changes:
@@ -686,7 +817,8 @@ def main(argv: list[str] | None = None) -> int:
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(generate_report(root, scanned, protected, changes, skipped,
                                           max_diffs=args.max_diffs,
-                                          backup=backup_str), encoding="utf-8")
+                                          backup=backup_str, profile=args.profile,
+                                          review=review), encoding="utf-8")
     except OSError as exc:
         print(f"报告写入失败：{exc}", file=sys.stderr)
         return 4

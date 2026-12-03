@@ -179,7 +179,100 @@ class ProtectedSyntaxTests(unittest.TestCase):
             transform('<!-- punctuation: off -->\n原文，未关闭。')
 
 
+class ChineseMathTests(unittest.TestCase):
+    def check(self, before, expected):
+        result = transform(before, "zh-math")
+        self.assertEqual(result.text, expected)
+        repeated = transform(result.text, "zh-math")
+        self.assertEqual(repeated.text, expected)
+        self.assertEqual(result.math_tokens, repeated.math_tokens)
+        return result
+
+    def test_migrate_bplus_and_standard_chinese(self):
+        for source in ('先求导, 再比较: 分类; 对吗? 成立! 因此递增.',
+                       '先求导， 再比较：分类；对吗？成立！ 因此递增。'):
+            self.check(source, '先求导，再比较：分类；对吗？成立！因此递增．')
+
+    def test_already_normalized_and_hard_break(self):
+        text = '1. 先看 Python 3 和 $x$，再求导．  \r\n为什么？！因为递增．'
+        self.check(text, text)
+
+    def test_technical_tokens(self):
+        self.check('用 v1.2.3 和 data.csv 读取 3.14；检查 a,b、x:=y、C:\\notes。'
+                   '\n查看 函数.md, 然后读 3.14.',
+                   '用 v1.2.3 和 data.csv 读取 3.14；检查 a,b、x:=y、C:\\notes．'
+                   '\n查看 函数.md, 然后读 3.14．')
+        self.check('例如 print("甲,乙")，再继续。', '例如 print("甲,乙")，再继续．')
+
+    def test_english_and_mixed_prose(self):
+        english = 'Assume x is positive. Then choose a, b, and c!\n'
+        self.check(english + '用 Python 计算, 例如 "This is English, indeed." 然后核对。',
+                   english + '用 Python 计算，例如 "This is English, indeed." 然后核对．')
+        self.check('简称 e.g. 和 Dr. 保留。', '简称 e.g. 和 Dr. 保留．')
+
+    def test_inline_math_and_links(self):
+        self.check(r'由此: $x=3.14,$ , 得到 \(a,b\) .',
+                   r'由此：$x=3.14,$，得到 \(a,b\)．')
+        self.check('$x$, 则成立。', '$x$，则成立．')
+        self.check('参见 [[目录#证明：步骤|原文。]] , 再看 [资料。](https://example.com/a,b) .',
+                   '参见 [[目录#证明：步骤|原文。]]，再看 [资料。](https://example.com/a,b)．')
+
+    def test_latex_math_bytes(self):
+        protected = ('$$\na=3.14,\\quad \\text{公式。}\n$$\n'
+                     '\\[\na，b；c！\n\\]\n'
+                     '\\begin{align*}\n\\begin{aligned}\n x&=y。\\\\\n'
+                     '\\end{aligned}\n\\end{align*}\n'
+                     '行内 $$x=1。$$ 该行保留。\n')
+        self.check('开头。\n' + protected + '结论。', '开头．\n' + protected + '结论．')
+
+    def test_markdown_protection(self):
+        protected = ('---\ntitle: 标题。\n---\n\n# 章节，标题。\n\n'
+                     '另一标题。\n---\n\n## 原题\n保持原题。\n\n## 解释\n'
+                     '```python\nprint("中文。")\n```\n'
+                     '> 保留引用。\n| 保留表格。 |\n')
+        self.check(protected + '参见 `print("中文。")` 。',
+                   protected + '参见 `print("中文。")`．')
+
+    def test_ambiguous_punctuation(self):
+        result = self.check('可能是文件名 example.txt, 仍待确认...\n请看 https://example.com/q? 然后核对。',
+                            '可能是文件名 example.txt，仍待确认...\n请看 https://example.com/q? 然后核对．')
+        self.assertEqual([(row, mark) for row, _, mark in result.review], [(1, '...'), (2, '?')])
+        result = self.check('段落引用 Go! 继续。', '段落引用 Go! 继续．')
+        self.assertEqual(result.review[0][2], '!')
+
+    def test_default_and_explicit_bplus(self):
+        text = '说明：设 $x=1.2$。'
+        expected = '说明: 设 $x=1.2$.'
+        self.assertEqual(transform(text).text, expected)
+        self.assertEqual(transform(text, "bplus").text, expected)
+
+
 class IntegrationTests(unittest.TestCase):
+    def test_zh_math_preview_apply_backup_restore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            vault = parent / 'vault'
+            vault.mkdir()
+            note = vault / 'a.md'
+            source = '说明, 先求导. 另一处待确认...\r\n'.encode()
+            note.write_bytes(source)
+            args = [str(vault), '--profile', 'zh-math']
+            self.assertEqual(main(args), 0)
+            self.assertEqual(note.read_bytes(), source)
+            preview = (parent / 'vault-punctuation-preview.md').read_text()
+            self.assertIn('标点策略：zh-math', preview)
+            self.assertIn("a.md，第 1 行第 16 列：'...'", preview)
+            self.assertEqual(main(args + ['--apply']), 0)
+            converted = '说明，先求导．另一处待确认...\r\n'.encode()
+            self.assertEqual(note.read_bytes(), converted)
+            archive = next(parent.glob('vault-punctuation-backup-*.zip'))
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertEqual(bundle.read('original/a.md'), source)
+            self.assertEqual(restore([str(vault), str(archive)]), 0)
+            self.assertEqual(note.read_bytes(), converted)
+            self.assertEqual(restore([str(vault), str(archive), '--apply']), 0)
+            self.assertEqual(note.read_bytes(), source)
+
     def test_custom_backup_directory_outside_vault(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)
