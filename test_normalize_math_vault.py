@@ -248,6 +248,30 @@ class ChineseMathTests(unittest.TestCase):
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_existing_report_never_overwrites_a_hardlinked_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            note = parent / "note.md"
+            source = "先，后。".encode()
+            note.write_bytes(source)
+            alias = parent / "report.md"
+            import os
+            os.link(note, alias)
+            self.assertEqual(main([str(note), "--dry-run", "--report", str(alias)]), 4)
+            self.assertEqual(note.read_bytes(), source)
+
+    def test_invalid_report_stops_apply_before_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            note = parent / "note.md"
+            source = "先，后。".encode()
+            note.write_bytes(source)
+            destination = parent / "directory"
+            destination.mkdir()
+            self.assertEqual(main([str(note), "--apply", "--report", str(destination)]), 4)
+            self.assertEqual(note.read_bytes(), source)
+            self.assertFalse(list(parent.glob("*.zip")))
+
     def test_zh_math_preview_apply_backup_restore(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)

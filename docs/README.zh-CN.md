@@ -73,7 +73,7 @@ $$
 克隆公开仓库：
 
 ```bash
-git clone --branch v1.3.1 --depth 1 https://github.com/Stone-X1/math-punctuation-normalizer.git
+git clone --branch v1.3.2 --depth 1 https://github.com/Stone-X1/math-punctuation-normalizer.git
 cd math-punctuation-normalizer
 ```
 
@@ -98,7 +98,7 @@ python3 normalize_math_vault.py "/path/to/your/markdown-vault" \
   --profile zh-math --apply --backup-dir "/path/outside/the/vault/backups"
 ```
 
-脚本默认在目标文件或文件夹的**同级目录**生成 `-punctuation-preview.md` 或 `-punctuation-applied.md` 报告；如需自定义位置可使用 `--report`。报告中详细 diff 默认只展示前 15 个待修改文件，数量可通过 `--max-diffs` 修改。报告仅显示部分内容，不能代替抽查完整文件。
+脚本默认在目标文件或文件夹的**同级目录**生成 `-punctuation-preview.md` 或 `-punctuation-applied.md` 报告；如需自定义位置可使用 `--report`，所填路径必须尚不存在；默认报告名被占用时，新报告会自动编号。报告中详细 diff 默认只展示前 15 个待修改文件，数量可通过 `--max-diffs` 修改。报告仅显示部分内容，不能代替抽查完整文件。
 
 > 在 iCloud、Dropbox 等同步目录中批量写入前，请先保留独立的本地副本，避免多设备同时编辑。ZIP 备份只保存本次准备修改的原文件，不等于完整知识库备份。
 

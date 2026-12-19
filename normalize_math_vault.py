@@ -23,7 +23,7 @@ import tempfile
 import zipfile
 
 MAPPING = {"，": ",", "。": ".", "．": ".", "；": ";", "：": ":", "？": "?", "！": "!"}
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 DEFAULT_PROFILE = "bplus"
 PROFILES = (DEFAULT_PROFILE, "zh-math")
 ZH_PUNCT = dict(zip(".。．,，:：;；?？!！", "．．．，，：：；；？？！！"))
@@ -789,36 +789,57 @@ def main(argv: list[str] | None = None) -> int:
     review: list[tuple[str, int, int, str]] = []
     scanned, protected, changes, skipped = analyze(root, args.profile, review=review)
     print(f"共 {scanned} 篇 Markdown；拟修改 {len(changes)} 篇；跳过 {len(skipped)} 篇。")
-    backup_str = None
-    if args.apply and changes:
-        try:
-            backup = create_backup(root, changes, backup_dir=backup_dir)
-        except OSError as exc:
-            print(f"无法创建或校验备份，未执行写入：{exc}", file=sys.stderr)
-            return 2
-        backup_str = str(backup)
-        print(f"原文件备份：{backup}")
-        done = 0
-        try:
-            for change in changes:
-                # Abort if anything changed since the preview scan.
-                if change.path.read_bytes() != change.old:
-                    raise OSError(f"文件已在扫描后变化，停止写入：{change.relative}")
-                atomic_write(change.path, change.new)
-                done += 1
-        except OSError as exc:
-            print(f"写入中断（已经修改 {done} 篇，保留备份用于恢复）：{exc}", file=sys.stderr)
-            return 3
-        print(f"已写入 {done} 篇。")
-    elif not args.apply:
-        print("只读预览：未修改任何笔记。")
-
     try:
         report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text(generate_report(root, scanned, protected, changes, skipped,
-                                          max_diffs=args.max_diffs,
-                                          backup=backup_str, profile=args.profile,
-                                          review=review), encoding="utf-8")
+        report_base = report
+        for sequence in range(10000):
+            if sequence:
+                report = report_base.with_name(f"{report_base.stem}-{sequence}{report_base.suffix}")
+            try:
+                # Do not truncate even when the path is another name for an existing note.
+                report_file = report.open("x", encoding="utf-8")
+                break
+            except FileExistsError:
+                if args.report:
+                    raise
+        else:
+            raise FileExistsError(f"找不到可用的报告文件名：{report_base}")
+    except OSError as exc:
+        print(f"无法创建报告，未执行写入：{exc}", file=sys.stderr)
+        return 4
+
+    try:
+        with report_file:
+            backup_str = None
+            if args.apply and changes:
+                try:
+                    backup = create_backup(root, changes, backup_dir=backup_dir)
+                except OSError as exc:
+                    print(f"无法创建或校验备份，未执行写入：{exc}", file=sys.stderr)
+                    report_file.write("未执行写入：备份创建或校验失败。\n")
+                    return 2
+                backup_str = str(backup)
+                print(f"原文件备份：{backup}")
+                done = 0
+                try:
+                    for change in changes:
+                        # Abort if anything changed since the preview scan.
+                        if change.path.read_bytes() != change.old:
+                            raise OSError(f"文件已在扫描后变化，停止写入：{change.relative}")
+                        atomic_write(change.path, change.new)
+                        done += 1
+                except OSError as exc:
+                    print(f"写入中断（已经修改 {done} 篇，保留备份用于恢复）：{exc}", file=sys.stderr)
+                    report_file.write(f"写入中断：已修改 {done} 篇。原文件备份：{backup}\n")
+                    return 3
+                print(f"已写入 {done} 篇。")
+            elif not args.apply:
+                print("只读预览：未修改任何笔记。")
+
+            report_file.write(generate_report(root, scanned, protected, changes, skipped,
+                                              max_diffs=args.max_diffs,
+                                              backup=backup_str, profile=args.profile,
+                                              review=review))
     except OSError as exc:
         print(f"报告写入失败：{exc}", file=sys.stderr)
         return 4
