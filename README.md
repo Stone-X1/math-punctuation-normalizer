@@ -9,12 +9,14 @@ A local Python command-line tool for maintaining Chinese math notes in Markdown.
 With Git and Python 3.9 or later:
 
 ```sh
-git clone --branch v1.3.1 --depth 1 https://github.com/Stone-X1/math-punctuation-normalizer.git
+git clone --branch v1.3.2 --depth 1 https://github.com/Stone-X1/math-punctuation-normalizer.git
 cd math-punctuation-normalizer
 python3 normalize_math_vault.py --version
 ```
 
 Or download the source ZIP for that release, extract it, and run the same Python command from the extracted directory. On Windows, use `py -3` if `python3` is not available. Nothing needs to be installed into Obsidian.
+
+The CLI is tested on Ubuntu with Python 3.9, 3.11, and 3.13. The shell demo below is for macOS and Linux.
 
 ## See it run on a scratch note
 
@@ -39,7 +41,7 @@ Start with one file. Choose `zh-math` for fullwidth Chinese prose punctuation or
 python3 normalize_math_vault.py "/path/to/one-note.md" --profile zh-math --dry-run
 ```
 
-Preview does not rewrite the note. It creates a local Markdown report with a summary, selected diffs, and skipped files or review warnings. Use `--report` to set the report path. Reports can contain excerpts from your notes; keep them out of public repositories.
+Preview does not rewrite the note. It creates a local Markdown report with a summary, selected diffs, and skipped files or review warnings. Use `--report` to specify a new file; existing files are never overwritten by reports. If an automatic report name is taken, the tool appends a number. Reports can contain excerpts from your notes; keep them out of public repositories.
 
 For a folder, take a separate backup first, review the preview, and use the same profile when applying:
 

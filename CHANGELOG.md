@@ -2,6 +2,12 @@
 
 All notable changes to Math Punctuation Normalizer are documented here.
 
+## [1.3.2] - 2026-12-19
+
+- Reports are created without replacing existing files.
+- Abort before changing notes if the requested report cannot be created.
+- If an automatic report name exists, use a numbered filename.
+
 ## [1.3.1] - 2026-12-19
 
 - Add an English-first quickstart with a pinned source installation.
