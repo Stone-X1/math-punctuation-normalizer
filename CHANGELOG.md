@@ -2,6 +2,12 @@
 
 All notable changes to Math Punctuation Normalizer are documented here.
 
+## [1.3.1] - 2026-12-19
+
+- Add an English-first quickstart with a pinned source installation.
+- Add a synthetic demo that verifies preview, apply and byte-for-byte restoration.
+- No changes to punctuation rules, defaults or the backup format.
+
 ## [1.3.0] - 2026-12-03
 
 ### Added

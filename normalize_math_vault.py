@@ -23,7 +23,7 @@ import tempfile
 import zipfile
 
 MAPPING = {"，": ",", "。": ".", "．": ".", "；": ";", "：": ":", "？": "?", "！": "!"}
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 DEFAULT_PROFILE = "bplus"
 PROFILES = (DEFAULT_PROFILE, "zh-math")
 ZH_PUNCT = dict(zip(".。．,，:：;；?？!！", "．．．，，：：；；？？！！"))
